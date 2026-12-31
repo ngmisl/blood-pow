@@ -1,0 +1,8 @@
+/// `pow` for the browser: two functions, no imports. It can only calculate.
+Package {
+    name: "blood_pow_web"
+    version: "0.1.0"
+    caps: []
+    ffi: Ffi { symbols: ["pow_*"] }
+    deps: [Dep { name: "pow" }]
+}

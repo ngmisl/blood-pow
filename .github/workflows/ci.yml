@@ -1,0 +1,26 @@
+name: CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y clang lld
+      # Always the latest release. The installer checks it against the checksums of that release.
+      - name: Install Blood
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/install.sh" https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.sh
+          sh "$RUNNER_TEMP/install.sh"
+          "$HOME/.blood/bin/blood" --version
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - run: blood pkg update && blood check && blood test
+      - run: cd app && blood build --opt 3 -o ../blood_pow
+      - run: sh web/build.sh && node web/check.mjs

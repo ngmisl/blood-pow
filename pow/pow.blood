@@ -1,0 +1,95 @@
+/// A text that anyone can open, but only by working for it.
+///
+/// `lock` draws a secret number below 2^bits. The text is sealed with a key made from that number, and
+/// the number itself is thrown away. `search` tries one number after another until the check fits.
+///
+///     number n as 8 bytes, little end first
+///     check  = SHA-256(salt, n, 0), first 16 bytes
+///     key    = SHA-256(salt, n, 1)
+///     body   = ChaCha20-Poly1305(key, nonce of zeros, extra data: bits, salt and check; text)
+///     locked = pow1.bits.base64url(salt, check, body)
+///
+/// A key is used once: every lock has its own salt. So the nonce may stay zero.
+namespace pow
+
+pub const MOST_BITS: u32 = 30u32
+pub const LONGEST: u64 = 1024
+const SALT: u64 = 16
+const CHECK: u64 = 16
+const TAG: u64 = 16
+
+pub struct Refused { why: str }
+
+/// A locked text, taken apart.
+pub struct Locked {
+    bits: u32
+    /// Salt, then check, then the sealed text.
+    bytes: Vec<u8>
+}
+
+/// How many numbers there are to try. On average half of them are enough.
+pub fn numbers(k: Locked) -> u64 { 1u64 << k.bits }
+
+fn try_out(salt: [u8], n: u64, part: u8) -> [u8; 32] {
+    let b = [0u8; 25]
+    for i in 0..SALT { b[i] = salt[i] }
+    for i in 0..8u64 { b[SALT + i] = ((n >> (8 * i)) & 255).to_u8() }
+    b[24] = part
+    std.crypto.sha256(b[..])
+}
+
+/// What must not be changed: the bits, the salt and the check.
+fn extra(bits: u32, head: [u8]) -> Vec<u8> {
+    let out = head.to_vec()
+    out.push(bits.to_u8())
+    out
+}
+
+/// Seals `text`. `salt` and `draw` have to be fresh random bytes, 16 and 8 of them.
+pub fn lock(text: str, bits: u32, salt: [u8], draw: [u8]) -> str fails { Refused } {
+    if bits < 1 || bits > MOST_BITS { fail Refused { why: "bits must be from 1 to 30" } }
+    if text.is_empty() || text.len() > LONGEST { fail Refused { why: "the text must have 1 to 1024 bytes" } }
+    if salt.len() != SALT || draw.len() != 8 { fail Refused { why: "16 random bytes for the salt and 8 for the number" } }
+    let n = 0u64
+    for i in 0..8u64 { n = n | (draw[i].to_u64() << (8 * i)) }
+    n = n & ((1u64 << bits) - 1)
+    let bytes = salt.to_vec()
+    let check = try_out(salt, n, 0u8)
+    for i in 0..CHECK { bytes.push(check[i]) }
+    let body = std.bytes.Bytes.new()
+    std.crypto.chacha20_poly1305_seal(try_out(salt, n, 1u8), [0u8; 12], extra(bits, bytes.view_of()).view_of(), std.bytes.of_str(text).view_of(), mut body) catch { _ => fail Refused { why: "could not seal the text" } }
+    for b in body.view_of() { bytes.push(b) }
+    "pow1.${bits}.${std.enc.base64_str(bytes.view_of(), .UrlNoPad)}"
+}
+
+pub fn parse(locked: str) -> Locked fails { Refused } {
+    let parts = locked.trim().split(".")
+    if parts.len() != 3 || parts[0] != "pow1" { fail Refused { why: "not a text locked by blood_pow" } }
+    let bits = std.num.parse_u64(parts[1]) catch { _ => fail Refused { why: "the number of bits cannot be read" } }
+    if bits < 1 || bits > MOST_BITS.to_u64() || "${bits}" != parts[1] { fail Refused { why: "bits must be from 1 to 30" } }
+    if parts[2].len() > 2 * LONGEST { fail Refused { why: "too long" } }
+    let bytes = std.enc.base64_decode_vec(std.bytes.of_str(parts[2]).view_of(), .UrlNoPad) catch { _ => fail Refused { why: "damaged" } }
+    if bytes.len() <= SALT + CHECK + TAG || bytes.len() > SALT + CHECK + TAG + LONGEST { fail Refused { why: "damaged" } }
+    Locked { bits: bits.to_u32(), bytes }
+}
+
+/// Tries `count` numbers, starting with `from`. Nothing if none of them fits.
+pub fn search(k: Locked, from: u64, count: u64) -> Option<u64> {
+    let all = numbers(k)
+    let end = if from >= all { from } else { from + std.num.min(count, all - from) }
+    let salt = k.bytes.view_of()[..SALT]
+    let check = k.bytes.view_of()[SALT..SALT + CHECK]
+    for n in from..end {
+        let h = try_out(salt, n, 0u8)
+        if h[0] == check[0] && h[1] == check[1] && h[..CHECK] == check { return .Some(n) }
+    }
+    .None
+}
+
+/// The text, with the number that `search` found.
+pub fn open(k: Locked, n: u64) -> str fails { Refused } {
+    let head = k.bytes.view_of()[..SALT + CHECK]
+    let out = std.bytes.Bytes.new()
+    std.crypto.chacha20_poly1305_open(try_out(head[..SALT], n, 1u8), [0u8; 12], extra(k.bits, head).view_of(), k.bytes.view_of()[SALT + CHECK..], mut out) catch { _ => fail Refused { why: "damaged, or the wrong number" } }
+    out.to_str() catch { _ => fail Refused { why: "not a text" } }
+}

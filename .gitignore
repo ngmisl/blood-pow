@@ -1,0 +1,7 @@
+.blood/
+*.o
+*.wasm
+/blood_pow
+
+# Blood writes it anew for its latest release.
+/package.lock

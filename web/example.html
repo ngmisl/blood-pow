@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>blood-pow example</title>
+<style>body{font:18px/1.5 system-ui,sans-serif;max-width:36em;margin:3em auto;padding:0 1em}button{font:inherit;padding:.4em 1em}</style>
+</head><body>
+<h1>An address that takes work</h1>
+<p>The address is locked in this page. The button does the work that opens it.</p>
+<p><button id="show">Show the address</button> <span id="said" role="status"></span></p>
+<script src="pow.js"></script>
+<script>
+const LOCKED = "pow1.22.3d8q7ov8-JFiD8DyxGAN4jwp8khbPhKOF8sNrur62bMMhV0Q9xQ40Ydxju8kAGvUwxHVzdd3reXAS4uurfwz5Qc";
+const [show, said] = [document.getElementById("show"), document.getElementById("said")];
+show.onclick = async () => {
+  show.disabled = true;
+  try {
+    const { text, tries, ms } = await bloodPow(LOCKED, { onTries: (n) => { said.textContent = n.toLocaleString("en") + " tries"; } });
+    const link = document.createElement("a");
+    link.href = "mailto:" + text;
+    link.textContent = text;
+    said.replaceChildren(link, " after " + tries.toLocaleString("en") + " tries, " + (ms / 1000).toFixed(1) + " s");
+  } catch (error) { said.textContent = "Did not work: " + error.message; show.disabled = false; }
+};
+</script></body></html>

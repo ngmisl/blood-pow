@@ -1,0 +1,6 @@
+/// Locks a short text so that a fixed amount of work opens it. No file, no network, no clock, no `unsafe`.
+Package {
+    name: "pow"
+    version: "0.1.0"
+    caps: []
+}

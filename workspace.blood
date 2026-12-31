@@ -1,0 +1,1 @@
+Workspace { members: ["pow", "app", "web"] }

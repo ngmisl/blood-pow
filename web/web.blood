@@ -1,0 +1,31 @@
+namespace blood_pow_web
+
+const NOT_YET: i32 = -1i32
+const DAMAGED: i32 = -2i32
+const NO_ROOM: i32 = -3i32
+
+fn taken(locked: [u8]) -> Option<pow.Locked> {
+    let text = std.text.from_utf8_slice(locked) catch { _ => return .None }
+    let k = pow.parse(text) catch { _ => return .None }
+    .Some(k)
+}
+
+/// How many numbers there are to try. 0 if this is no locked text.
+@export("pow_numbers")
+pub fn pow_numbers(locked: [u8]) -> u32 {
+    match taken(locked) { .Some(k) => pow.numbers(k).to_u32(), .None => 0u32 }
+}
+
+/// Tries `count` numbers from `from` on. The length of the text in `out`, or -1: not among these,
+/// -2: damaged, -3: `out` is too small. `at` gets the number that fits.
+@export("pow_try")
+pub fn pow_try(locked: [u8], from: u32, count: u32, mut out: [u8], mut at: [u32]) -> i32 {
+    let k = taken(locked) ?? return DAMAGED
+    let n = pow.search(k, from.to_u64(), count.to_u64()) ?? return NOT_YET
+    let text = pow.open(k, n) catch { _ => return DAMAGED }
+    let bytes = std.bytes.of_str(text)
+    if bytes.len() > out.len() || at.len() == 0 { return NO_ROOM }
+    for i in 0..bytes.len() { out[i] = bytes[i] }
+    at[0] = n.to_u32()
+    bytes.len().to_i32()
+}

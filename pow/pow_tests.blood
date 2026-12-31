@@ -1,0 +1,102 @@
+namespace pow
+
+// The two locked texts below were made by a second program, in Python with hashlib and the package
+// `cryptography`, from the description of the format alone.
+const MAIL: str = "pow1.12.AAECAwQFBgcICQoLDA0OD3r0NNadgFcir0JTmPQwH2dQHGfTdMgDqRrYW4A5aNYQfh0y2n9daecrgfgYCl5NmU0"
+const ARABIC: str = "pow1.1._____________________9xX9yR51hnL6og3FhoAQLybyi3k9RWyYQ89r7K6-SrA7lyMmLJ_Da0ynQ"
+
+fn salted(first: u8) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..16u64 { out.push(first.wrapping_add(i.to_u8())) }
+    out
+}
+
+fn drawn(n: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..8u64 { out.push(((n >> (8 * i)) & 255).to_u8()) }
+    out
+}
+
+fn why_not(locked: str) -> str { match try parse(locked) { .Ok(_) => "", .Err(Refused { why }) => why } }
+
+fn opens(k: Locked) -> str fails { Refused } { open(k, search(k, 0, numbers(k)) ?? fail Refused { why: "no number fits" })? }
+
+test "a text locked by another program opens, and is locked alike here" {
+    let k = parse(MAIL)?
+    assert numbers(k) == 4096
+    assert search(k, 0, 4096) == .Some(3567)
+    assert open(k, 3567)? == "hello@example.com"
+    assert lock("hello@example.com", 12u32, salted(0u8).view_of(), drawn(0x0123456789ABCDEF).view_of())? == MAIL
+    assert opens(parse(ARABIC)?)? == "مرحبا"
+}
+
+test "every number of bits up to 12, with the smallest and the largest number" {
+    for bits in 1..13u64 {
+        let all = 1u64 << bits
+        for n in [0u64, all - 1] {
+            let locked = lock("x", bits.to_u32(), salted(bits.to_u8()).view_of(), drawn(n).view_of())?
+            let k = parse(locked)?
+            assert numbers(k) == all
+            assert search(k, 0, all) == .Some(n)
+            assert opens(k)? == "x"
+        }
+    }
+}
+
+test "searching in pieces finds the same, and stops at the end" {
+    let k = parse(MAIL)?
+    assert search(k, 0, 3567) == .None
+    assert search(k, 3567, 1) == .Some(3567)
+    assert search(k, 3568, 10_000) == .None
+    assert search(k, 4096, 10) == .None
+    assert search(k, std.u64.MAX, std.u64.MAX) == .None
+    assert search(k, 3000, std.u64.MAX) == .Some(3567)
+    assert search(k, 0, 0) == .None
+}
+
+test "a wrong number opens nothing" {
+    let k = parse(MAIL)?
+    for n in [0u64, 1, 3566, 3568, 4095, 3567 + 4096, std.u64.MAX] { assert (try open(k, n)).is_err() }
+}
+
+test "one changed bit anywhere, and nothing comes out" {
+    let k = parse(MAIL)?
+    for at in 0..k.bytes.len() {
+        for bit in 0..8u64 {
+            let bytes = k.bytes.clone()
+            bytes[at] = bytes[at] ^ (1u64 << bit).to_u8()
+            assert (try open(Locked { bits: k.bits, bytes }, 3567)).is_err()
+        }
+    }
+    // The bits are part of it too: nobody can pretend that a lock was harder.
+    assert (try open(Locked { bits: 13u32, bytes: k.bytes.clone() }, 3567)).is_err()
+}
+
+test "what is no locked text is refused" {
+    assert why_not("") == "not a text locked by blood_pow"
+    assert why_not("pow1.12") == "not a text locked by blood_pow"
+    assert why_not("pow2${MAIL[4..]}") == "not a text locked by blood_pow"
+    assert why_not("$MAIL.") == "not a text locked by blood_pow"
+    for bits in ["", "x", "-1", "99999999999999999999"] { assert why_not("pow1.$bits.${MAIL[8..]}") == "the number of bits cannot be read" }
+    for bits in ["0", "31", "012", "4294967308"] { assert why_not("pow1.$bits.${MAIL[8..]}") == "bits must be from 1 to 30" }
+    for rest in ["", "AAAA", "%%%%", MAIL[8..60]] { assert why_not("pow1.12.$rest") == "damaged" }
+    let long = std.bytes.Bytes.new()
+    for _ in 0..3000 { long.push_byte(65) }
+    assert why_not("pow1.12.${long.to_str()?}") == "too long"
+    assert why_not("  $MAIL\n") == ""
+}
+
+test "what cannot be locked is refused" {
+    let salt = salted(1u8)
+    let draw = drawn(5)
+    assert (try lock("x", 0u32, salt.view_of(), draw.view_of())).is_err()
+    assert (try lock("x", 31u32, salt.view_of(), draw.view_of())).is_err()
+    assert (try lock("", 5u32, salt.view_of(), draw.view_of())).is_err()
+    assert (try lock("x", 5u32, salt.view_of()[1..], draw.view_of())).is_err()
+    assert (try lock("x", 5u32, salt.view_of(), draw.view_of()[1..])).is_err()
+    let long = std.bytes.Bytes.new()
+    for _ in 0..LONGEST { long.push_byte(65) }
+    let most = long.to_str()?
+    assert opens(parse(lock(most, 5u32, salt.view_of(), draw.view_of())?)?)? == most
+    assert (try lock("${most}x", 5u32, salt.view_of(), draw.view_of())).is_err()
+}

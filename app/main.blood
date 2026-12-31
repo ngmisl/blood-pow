@@ -1,0 +1,59 @@
+namespace blood_pow
+
+const HELP: str = """
+blood_pow: locks a short text, such as an email address, so that opening it takes work.
+
+  blood_pow lock BITS < text      prints the locked text. BITS from 1 to 30, 21 is about a second
+  blood_pow open < locked         does the work and prints the text
+
+Each bit more doubles the work. The locked text can stand in a public page.
+"""
+
+const AT_ONCE: u64 = 1_000_000
+
+fn told(why: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("blood_pow: $why")
+    1
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Random, std.sys.Clock } fails { std.sys.IoError } {
+    let args = std.os.args()
+    let locks = args.len() == 2 && args[0] == "lock"
+    if !locks && !(args.len() == 1 && args[0] == "open") {
+        if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") { std.sys.Stdio.write_out(HELP)?; return 0 }
+        std.sys.Stdio.eprintln(HELP)
+        return 2
+    }
+    let input = try { std.sys.Stdio.read_all_bytes(10_000)?.to_str()? } catch { _ => return told("the input is no text, or longer than 10,000 bytes") }
+    let text = input.trim()
+    if locks {
+        let bits = std.num.parse_u64(args[1]) catch { _ => return told("BITS must be a number from 1 to 30") }
+        if bits < 1 || bits > pow.MOST_BITS.to_u64() { return told("BITS must be a number from 1 to 30") }
+        let dice = std.sys.Random.bytes(24) catch { _ => return told("the system gives no random numbers") }
+        let locked = pow.lock(text, bits.to_u32(), dice.view_of()[..16], dice.view_of()[16..]) catch { pow.Refused { why } => return told(why) }
+        // Opened again before anyone relies on it.
+        let k = pow.parse(locked) catch { pow.Refused { why } => return told(why) }
+        let n = find(k) ?? return told("could not open what it just locked")
+        let back = pow.open(k, n) catch { pow.Refused { why } => return told(why) }
+        if back != text { return told("could not open what it just locked") }
+        std.sys.Stdio.eprintln("Opening it from the start takes ${n + 1} tries.")
+        std.sys.Stdio.write_out("$locked\n")?
+        return 0
+    }
+    let k = pow.parse(text) catch { pow.Refused { why } => return told(why) }
+    let start = std.sys.Clock.now()
+    let n = find(k) ?? return told("no number fits: the locked text is damaged")
+    let back = pow.open(k, n) catch { pow.Refused { why } => return told(why) }
+    std.sys.Stdio.eprintln("${n + 1} tries in ${(std.sys.Clock.now() - start) / 1_000_000} ms")
+    std.sys.Stdio.write_out("$back\n")?
+    0
+}
+
+fn find(k: pow.Locked) -> Option<u64> {
+    let from = 0u64
+    while from < pow.numbers(k) {
+        if pow.search(k, from, AT_ONCE) is .Some(n) { return .Some(n) }
+        from += AT_ONCE
+    }
+    .None
+}

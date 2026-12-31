@@ -1,0 +1,8 @@
+/// The program around `pow`. It reads its input, draws random numbers and prints, nothing else.
+Package {
+    name: "blood_pow"
+    version: "0.1.0"
+    entry: "blood_pow.main"
+    caps: [.Env, .Stdio, .Random, .Clock]
+    deps: [Dep { name: "pow" }]
+}
